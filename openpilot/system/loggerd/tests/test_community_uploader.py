@@ -7,9 +7,11 @@ from pathlib import Path
 from unittest import mock
 
 import jwt
+import zstandard as zstd
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+import openpilot.cereal.messaging as messaging
 from openpilot.common.params import Params
 from openpilot.common.hardware.hw import Paths
 from openpilot.common.test import OpenpilotTestCase
@@ -20,6 +22,21 @@ from openpilot.system.loggerd.xattr_cache import getxattr, setxattr
 
 DONGLE_ID = "0123456789abcdef"
 SEG_FORMAT = "0000001e--2b67ae5805--{}"
+OTHER_SEG_FORMAT = "0000001f--3c78bf6916--{}"
+
+
+PROMASTER_VIN = "3C6MRVJG0RE000000"
+OTHER_VIN = "3VWZZZAUZHM000000"
+
+
+def make_qlog(vin: str | None) -> bytes:
+  msgs = [messaging.new_message('deviceState')]
+  if vin is not None:
+    msg = messaging.new_message('carParams')
+    msg.carParams.carFingerprint = "MOCK"
+    msg.carParams.carVin = vin
+    msgs.append(msg)
+  return zstd.compress(b"".join(m.to_bytes() for m in msgs))
 
 
 class FakeServer:
@@ -83,11 +100,12 @@ class TestCommunityUploader(OpenpilotTestCase):
     self.addCleanup(self.server.stop)
     self.enterContext(mock.patch.object(community_uploader, "COMMUNITY_HOST", self.server.host))
 
-  def make_segment(self, num: int, lock: bool = False, comma_xattr: bytes | None = None, age: float | None = None) -> Path:
-    seg_dir = Path(Paths.log_root()) / SEG_FORMAT.format(num)
+  def make_segment(self, num: int, lock: bool = False, comma_xattr: bytes | None = None, age: float | None = None,
+                   vin: str | None = PROMASTER_VIN, seg_format: str = SEG_FORMAT) -> Path:
+    seg_dir = Path(Paths.log_root()) / seg_format.format(num)
     seg_dir.mkdir(parents=True, exist_ok=True)
     qlog = seg_dir / "qlog.zst"
-    qlog.write_bytes(os.urandom(1000))
+    qlog.write_bytes(make_qlog(vin))
     (seg_dir / "rlog.zst").write_bytes(os.urandom(1000))
     if lock:
       (seg_dir / "rlog.lock").touch()
@@ -157,6 +175,43 @@ class TestCommunityUploader(OpenpilotTestCase):
     self.params.remove("CommunityUploadSince")
     self.make_segment(0)
     assert self.uploader().step(0, False) is None
+
+  def test_is_promaster_vin(self):
+    assert community_uploader.is_promaster_vin(PROMASTER_VIN)
+    assert community_uploader.is_promaster_vin("3C7WRVLG0NE000000")  # cutaway
+    assert not community_uploader.is_promaster_vin("3C6MRWEG0TE000000")  # EV, not supported
+    assert not community_uploader.is_promaster_vin(OTHER_VIN)
+    assert not community_uploader.is_promaster_vin("0" * 17)
+    assert not community_uploader.is_promaster_vin("")
+
+  def test_only_promaster_routes(self):
+    # carFingerprint is MOCK in these qlogs: unrecognized ProMasters still count
+    promaster = self.make_segment(0)
+    # no carParams in this segment, but its route is a ProMaster
+    promaster_last = self.make_segment(1, vin=None)
+    self.make_segment(0, vin=OTHER_VIN, seg_format=OTHER_SEG_FORMAT)
+    self.make_segment(1, vin=None, seg_format=OTHER_SEG_FORMAT)
+    up = self.uploader()
+    assert [fn for _, fn in up.list_upload_files()] == [str(promaster), str(promaster_last)]
+
+  def test_unknown_vin_skipped(self):
+    self.make_segment(0, vin="0" * 17)
+    assert list(self.uploader().list_upload_files()) == []
+
+  def test_undetected_route_checked_later(self):
+    qlog = self.make_segment(1, vin=None)
+    up = self.uploader()
+    assert list(up.list_upload_files()) == []
+    # carParams shows up once another segment of the route finishes
+    self.make_segment(0)
+    assert str(qlog) in [fn for _, fn in up.list_upload_files()]
+
+  def test_in_progress_segment_not_read(self):
+    self.make_segment(0, lock=True)
+    self.make_segment(1, vin=None)
+    up = self.uploader()
+    assert list(up.list_upload_files()) == []
+    assert SEG_FORMAT.format(0) not in up.segment_vins
 
   def test_handle_change(self):
     self.make_segment(0)

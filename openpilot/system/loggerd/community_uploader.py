@@ -10,6 +10,7 @@ import traceback
 from collections.abc import Iterator
 
 import requests
+import zstandard as zstd
 
 from openpilot.cereal import log
 import openpilot.cereal.messaging as messaging
@@ -38,6 +39,24 @@ def utc_now() -> datetime.datetime:
   return datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
 
 
+def is_promaster_vin(vin: str) -> bool:
+  # Ram (3C) with VIN positions 5-6 "RV" (ProMaster; the unsupported EV is "RW")
+  return len(vin) == 17 and vin[:2] == "3C" and vin[4:6] == "RV"
+
+
+def read_vin(fn: str) -> str | None:
+  """carVin from the first carParams in a qlog, or None if it has none."""
+  try:
+    with open(fn, "rb") as f:
+      dat = zstd.ZstdDecompressor().stream_reader(f).read()
+    for evt in log.Event.read_multiple_bytes(dat):
+      if evt.which() == "carParams":
+        return str(evt.carParams.carVin)
+  except Exception:
+    cloudlog.exception("community_upload: failed to read carParams from %s", fn)
+  return None
+
+
 class CommunityUploader:
   def __init__(self, dongle_id: str, root: str, host: str | None = None):
     self.dongle_id = dongle_id
@@ -45,15 +64,36 @@ class CommunityUploader:
     self.root = root
     self.host = host or COMMUNITY_HOST
     self.params = Params()
+    # finished segments don't change, so their VIN is read once
+    self.segment_vins: dict[str, str | None] = {}
 
     _, _, public_key = get_key_pair()
     self.public_key_b64 = base64.b64encode(public_key.encode()).decode() if public_key else None
+
+  def segment_vin(self, logdir: str) -> str | None:
+    if logdir not in self.segment_vins:
+      self.segment_vins[logdir] = read_vin(os.path.join(self.root, logdir, QLOG_NAME))
+    return self.segment_vins[logdir]
+
+  def route_vin(self, logdir: str, finished: list[str]) -> str | None:
+    # a segment can lack carParams (e.g. a route's short last segment), so fall back to the route's others
+    vin = self.segment_vin(logdir)
+    if vin is None:
+      route = logdir.rsplit("--", 1)[0]
+      for d in finished:
+        if d != logdir and d.rsplit("--", 1)[0] == route:
+          vin = self.segment_vin(d)
+          if vin is not None:
+            break
+    return vin
 
   def list_upload_files(self) -> Iterator[tuple[str, str]]:
     since = self.params.get("CommunityUploadSince")
     if since is None:
       return
 
+    # finished segments, with the time each closed
+    finished: dict[str, datetime.datetime] = {}
     for logdir in listdir_by_creation(self.root):
       if not SEGMENT_RE.match(logdir):
         continue
@@ -62,22 +102,31 @@ class CommunityUploader:
       try:
         names = os.listdir(path)
         # the folder's mtime is when the segment closed (lock removed)
-        finished = datetime.datetime.fromtimestamp(os.path.getmtime(path), datetime.UTC).replace(tzinfo=None)
+        mtime = datetime.datetime.fromtimestamp(os.path.getmtime(path), datetime.UTC).replace(tzinfo=None)
       except OSError:
         continue
 
       if any(name.endswith(".lock") for name in names) or QLOG_NAME not in names:
         continue
-      if finished < since:
+      finished[logdir] = mtime
+
+    finished_dirs = list(finished)
+    for logdir, closed in finished.items():
+      if closed < since:
         continue
 
       key = os.path.join(logdir, QLOG_NAME)
-      fn = os.path.join(path, QLOG_NAME)
+      fn = os.path.join(self.root, logdir, QLOG_NAME)
       try:
         if getxattr(fn, UPLOAD_ATTR_NAME) == UPLOAD_ATTR_VALUE:
           continue
       except OSError:
         # deleter could have deleted, so skip
+        continue
+
+      # only ProMaster routes, by VIN so unrecognized vans (MOCK) count too; undetected ones are checked again later
+      vin = self.route_vin(logdir, finished_dirs)
+      if vin is None or not is_promaster_vin(vin):
         continue
 
       yield key, fn

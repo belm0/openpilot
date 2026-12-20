@@ -89,8 +89,8 @@ class DeveloperLayoutMici(NavScroller):
     self._community_handle_btn.set_click_callback(community_handle_click)
     self._community_upload_toggle = BigToggle("community upload", initial_state=ui_state.params.get_bool("CommunityUpload"),
                                               toggle_callback=self._on_community_upload,
-                                              description="Upload qlogs (including GPS) to the ProMaster community server. Only drives " +
-                                                          "recorded after turning this on are uploaded, on Wi-Fi or cellular.")
+                                              description="Upload qlogs (including GPS) to the ProMaster community server. Only ProMaster " +
+                                                          "drives recorded after turning this on are uploaded, on Wi-Fi or cellular.")
     self._community_upload_toggle.set_enabled(lambda: bool(self._community_handle))
 
     # adb, ssh, ssh keys, debug mode, joystick debug mode, longitudinal maneuver mode, ip address

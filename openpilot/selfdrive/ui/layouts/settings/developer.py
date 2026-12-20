@@ -31,7 +31,7 @@ DESCRIPTIONS = {
   'community_handle': tr_noop("How the ProMaster community can identify you, e.g. your Discord handle"),
   'community_upload': tr_noop(
     "Upload driving logs (qlogs, including GPS) to the ProMaster community server for tuning and event review. " +
-    "Only drives recorded after this is turned on are uploaded. Uses cellular data if Wi-Fi is not available. " +
+    "Only ProMaster drives recorded after this is turned on are uploaded. Uses cellular data if Wi-Fi is not available. " +
     "Set a community handle first."
   ),
 }
