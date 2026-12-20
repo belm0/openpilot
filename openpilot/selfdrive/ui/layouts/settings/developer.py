@@ -28,7 +28,7 @@ DESCRIPTIONS = {
     "Enable this to switch to openpilot longitudinal control. " +
     "Changing this setting will restart openpilot if the car is powered on."
   ),
-  'community_handle': tr_noop("How the ProMaster community can reach you about your uploaded drives, e.g. your Discord handle."),
+  'community_handle': tr_noop("How the ProMaster community can identify you, e.g. your Discord handle"),
   'community_upload': tr_noop(
     "Upload driving logs (qlogs, including GPS) to the ProMaster community server for tuning and event review. " +
     "Only drives recorded after this is turned on are uploaded. Uses cellular data if Wi-Fi is not available. " +

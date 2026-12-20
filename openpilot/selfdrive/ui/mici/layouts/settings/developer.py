@@ -85,7 +85,7 @@ class DeveloperLayoutMici(NavScroller):
 
     self._community_handle = ui_state.params.get("CommunityHandle") or ""
     self._community_handle_btn = BigButton("community handle", self._community_handle or "not set",
-                                           description="How the ProMaster community can reach you about your uploaded drives.")
+                                           description="How the ProMaster community can identify you, e.g. your Discord handle")
     self._community_handle_btn.set_click_callback(community_handle_click)
     self._community_upload_toggle = BigToggle("community upload", initial_state=ui_state.params.get_bool("CommunityUpload"),
                                               toggle_callback=self._on_community_upload,
