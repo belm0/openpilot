@@ -1,8 +1,11 @@
+import datetime
+
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.widgets.ssh_key import ssh_key_item
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.widgets import Widget
-from openpilot.system.ui.widgets.list_view import toggle_item
+from openpilot.system.ui.widgets.keyboard import Keyboard
+from openpilot.system.ui.widgets.list_view import button_item, toggle_item
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
 from openpilot.system.ui.lib.application import gui_app
@@ -24,6 +27,12 @@ DESCRIPTIONS = {
     "On this car, openpilot defaults to the car's built-in ACC instead of openpilot's longitudinal control. " +
     "Enable this to switch to openpilot longitudinal control. " +
     "Changing this setting will restart openpilot if the car is powered on."
+  ),
+  'community_handle': tr_noop("How the ProMaster community can reach you about your uploaded drives, e.g. your Discord handle."),
+  'community_upload': tr_noop(
+    "Upload driving logs (qlogs, including GPS) to the ProMaster community server for tuning and event review. " +
+    "Only drives recorded after this is turned on are uploaded. Uses cellular data if Wi-Fi is not available. " +
+    "Set a community handle first."
   ),
 }
 
@@ -90,10 +99,31 @@ class DeveloperLayout(Widget):
     )
     self._on_enable_ui_debug(self._params.get_bool("ShowDebugInfo"))
 
+    # ProMaster community qlog upload, needs a handle first
+    self._community_handle_value = self._params.get("CommunityHandle") or ""
+    self._community_keyboard = Keyboard()
+    self._community_handle = button_item(
+      lambda: tr("Community Handle"),
+      lambda: tr("EDIT"),
+      description=lambda: tr(DESCRIPTIONS["community_handle"]),
+      callback=self._on_community_handle_click,
+    )
+    self._community_handle.action_item.set_value(lambda: self._community_handle_value or tr("not set"))
+
+    self._community_upload_toggle = toggle_item(
+      lambda: tr("Community Upload"),
+      description=lambda: tr(DESCRIPTIONS["community_upload"]),
+      initial_state=self._params.get_bool("CommunityUpload"),
+      callback=self._on_community_upload,
+      enabled=lambda: bool(self._community_handle_value),
+    )
+
     self._scroller = Scroller([
       self._adb_toggle,
       self._ssh_toggle,
       self._ssh_keys,
+      self._community_handle,
+      self._community_upload_toggle,
       self._joystick_toggle,
       self._long_maneuver_toggle,
       self._lat_maneuver_toggle,
@@ -147,8 +177,37 @@ class DeveloperLayout(Widget):
       ("LateralManeuverMode", self._lat_maneuver_toggle),
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
       ("ShowDebugInfo", self._ui_debug_toggle),
+      ("CommunityUpload", self._community_upload_toggle),
     ):
       item.action_item.set_state(self._params.get_bool(key))
+    self._community_handle_value = self._params.get("CommunityHandle") or ""
+
+  def _on_community_handle_click(self):
+    self._community_keyboard.reset()
+    self._community_keyboard.set_text(self._community_handle_value)
+    self._community_keyboard.set_title(tr("Enter your community handle"), tr("Discord handle, etc."))
+    self._community_keyboard.set_callback(self._on_community_handle_submit)
+    gui_app.push_widget(self._community_keyboard)
+
+  def _on_community_handle_submit(self, result: DialogResult):
+    if result != DialogResult.CONFIRM:
+      return
+
+    handle = self._community_keyboard.text.strip()
+    if handle:
+      self._params.put("CommunityHandle", handle, block=True)
+    else:
+      # no handle, no uploads
+      self._params.remove("CommunityHandle")
+      self._params.put_bool("CommunityUpload", False, block=True)
+      self._community_upload_toggle.action_item.set_state(False)
+    self._community_handle_value = handle
+
+  def _on_community_upload(self, state: bool):
+    if state:
+      # only drives recorded from now on are uploaded
+      self._params.put("CommunityUploadSince", datetime.datetime.now(datetime.UTC).replace(tzinfo=None), block=True)
+    self._params.put_bool("CommunityUpload", state, block=True)
 
   def _on_enable_ui_debug(self, state: bool):
     self._params.put_bool("ShowDebugInfo", state, block=True)

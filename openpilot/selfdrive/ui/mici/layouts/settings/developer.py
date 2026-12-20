@@ -1,3 +1,4 @@
+import datetime
 from collections.abc import Callable
 from openpilot.common.time_helpers import system_time_valid
 from openpilot.system.ui.widgets.scroller import NavScroller
@@ -65,6 +66,33 @@ class DeveloperLayoutMici(NavScroller):
                                    description="Grant SSH access to all public keys in your GitHub settings. Only enter your own username.")
     self._ssh_keys_btn.set_click_callback(ssh_keys_callback)
 
+    # ProMaster community qlog upload, needs a handle first
+    def community_handle_callback(handle: str):
+      handle = handle.strip()
+      if handle:
+        ui_state.params.put("CommunityHandle", handle, block=True)
+      else:
+        # no handle, no uploads
+        ui_state.params.remove("CommunityHandle")
+        ui_state.params.put_bool("CommunityUpload", False, block=True)
+        self._community_upload_toggle.set_checked(False)
+      self._community_handle = handle
+      self._community_handle_btn.set_value(handle or "not set")
+
+    def community_handle_click():
+      gui_app.push_widget(BigInputDialog("Discord handle, etc.", self._community_handle, minimum_length=0,
+                                         confirm_callback=community_handle_callback))
+
+    self._community_handle = ui_state.params.get("CommunityHandle") or ""
+    self._community_handle_btn = BigButton("community handle", self._community_handle or "not set",
+                                           description="How the ProMaster community can reach you about your uploaded drives.")
+    self._community_handle_btn.set_click_callback(community_handle_click)
+    self._community_upload_toggle = BigToggle("community upload", initial_state=ui_state.params.get_bool("CommunityUpload"),
+                                              toggle_callback=self._on_community_upload,
+                                              description="Upload qlogs (including GPS) to the ProMaster community server. Only drives " +
+                                                          "recorded after turning this on are uploaded, on Wi-Fi or cellular.")
+    self._community_upload_toggle.set_enabled(lambda: bool(self._community_handle))
+
     # adb, ssh, ssh keys, debug mode, joystick debug mode, longitudinal maneuver mode, ip address
     # ******** Main Scroller ********
     self._adb_toggle = BigCircleParamControl(gui_app.texture("icons_mici/adb_short.png", 82, 82), "AdbEnabled", icon_offset=(0, 12),
@@ -93,6 +121,8 @@ class DeveloperLayoutMici(NavScroller):
       self._adb_toggle,
       self._ssh_toggle,
       self._ssh_keys_btn,
+      self._community_handle_btn,
+      self._community_upload_toggle,
       self._joystick_toggle,
       self._long_maneuver_toggle,
       self._lat_maneuver_toggle,
@@ -111,6 +141,7 @@ class DeveloperLayoutMici(NavScroller):
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
       ("ShowDebugInfo", self._debug_mode_toggle),
       ("NavigationEnabled", self._navigation_toggle),
+      ("CommunityUpload", self._community_upload_toggle),
     )
     onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle)
     release_blocked_toggles = (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle, self._navigation_toggle)
@@ -166,6 +197,12 @@ class DeveloperLayoutMici(NavScroller):
     # Refresh toggles from params to mirror external changes
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
+
+  def _on_community_upload(self, state: bool):
+    if state:
+      # only drives recorded from now on are uploaded
+      ui_state.params.put("CommunityUploadSince", datetime.datetime.now(datetime.UTC).replace(tzinfo=None), block=True)
+    ui_state.params.put_bool("CommunityUpload", state, block=True)
 
   def _on_joystick_debug_mode(self, state: bool):
     ui_state.params.put_bool("JoystickDebugMode", state, block=True)

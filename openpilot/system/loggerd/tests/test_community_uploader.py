@@ -1,0 +1,184 @@
+import base64
+import datetime
+import os
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+import jwt
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from openpilot.common.params import Params
+from openpilot.common.hardware.hw import Paths
+from openpilot.common.test import OpenpilotTestCase
+import openpilot.system.loggerd.community_uploader as community_uploader
+from openpilot.system.loggerd.community_uploader import CommunityUploader, UPLOAD_ATTR_NAME, UPLOAD_ATTR_VALUE, utc_now
+from openpilot.system.loggerd.uploader import UPLOAD_ATTR_NAME as COMMA_ATTR_NAME
+from openpilot.system.loggerd.xattr_cache import getxattr, setxattr
+
+DONGLE_ID = "0123456789abcdef"
+SEG_FORMAT = "0000001e--2b67ae5805--{}"
+
+
+class FakeServer:
+  def __init__(self):
+    self.uploads: list[dict] = []
+    self.status_code = 200
+    self.condition = threading.Condition()
+
+    server = self
+
+    class Handler(BaseHTTPRequestHandler):
+      def do_PUT(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        with server.condition:
+          status_code = server.status_code
+          if status_code == 200:
+            server.uploads.append({"path": self.path, "headers": dict(self.headers), "body": body})
+          server.condition.notify_all()
+        self.send_response(status_code)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+      def log_message(self, format, *args):  # noqa: A002
+        pass
+
+    self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    self.host = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+    self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+    self.thread.start()
+
+  def wait_for_uploads(self, count: int):
+    with self.condition:
+      assert self.condition.wait_for(lambda: len(self.uploads) >= count, timeout=5), "Uploader did not upload all files"
+
+  def stop(self):
+    self.httpd.shutdown()
+    self.httpd.server_close()
+
+
+class TestCommunityUploader(OpenpilotTestCase):
+  def setup_method(self):
+    community_uploader.force_wifi = True
+    community_uploader.allow_sleep = False
+
+    # real device key so the token can be verified like the server does
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    self.public_pem = key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    key_dir = Path(Paths.persist_root()) / "comma"
+    key_dir.mkdir(parents=True, exist_ok=True)
+    (key_dir / "id_rsa").write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
+                                                       serialization.NoEncryption()))
+    (key_dir / "id_rsa.pub").write_bytes(self.public_pem)
+
+    self.params = Params()
+    self.params.put("DongleId", DONGLE_ID, block=True)
+    self.params.put("IsOffroad", True, block=True)
+    self.params.put("CommunityHandle", "vanlife#1234", block=True)
+    self.params.put("CommunityUploadSince", utc_now() - datetime.timedelta(minutes=10), block=True)
+
+    self.server = FakeServer()
+    self.addCleanup(self.server.stop)
+    self.enterContext(mock.patch.object(community_uploader, "COMMUNITY_HOST", self.server.host))
+
+  def make_segment(self, num: int, lock: bool = False, comma_xattr: bytes | None = None, age: float | None = None) -> Path:
+    seg_dir = Path(Paths.log_root()) / SEG_FORMAT.format(num)
+    seg_dir.mkdir(parents=True, exist_ok=True)
+    qlog = seg_dir / "qlog.zst"
+    qlog.write_bytes(os.urandom(1000))
+    (seg_dir / "rlog.zst").write_bytes(os.urandom(1000))
+    if lock:
+      (seg_dir / "rlog.lock").touch()
+    if comma_xattr is not None:
+      setxattr(str(qlog), COMMA_ATTR_NAME, comma_xattr)
+    if age is not None:
+      t = os.path.getmtime(seg_dir) - age
+      os.utime(seg_dir, (t, t))
+    return qlog
+
+  def uploader(self) -> CommunityUploader:
+    return CommunityUploader(DONGLE_ID, Paths.log_root())
+
+  def test_upload(self):
+    qlogs = [self.make_segment(i) for i in (0, 1, 2, 10)]
+    comma_marked = self.make_segment(11, comma_xattr=UPLOAD_ATTR_VALUE)
+    # not segments
+    (Path(Paths.log_root()) / "boot").mkdir(parents=True)
+    (Path(Paths.log_root()) / "boot" / "qlog.zst").write_bytes(b"boot")
+
+    end_event = threading.Event()
+    thread = threading.Thread(target=community_uploader.main, args=[end_event], daemon=True)
+    thread.start()
+    self.server.wait_for_uploads(5)
+    end_event.set()
+    thread.join()
+
+    assert [u["path"] for u in self.server.uploads] == [f"/v1/upload/{SEG_FORMAT.format(i)}/qlog.zst" for i in (0, 1, 2, 10, 11)]
+    for qlog, upload in zip([*qlogs, comma_marked], self.server.uploads, strict=True):
+      assert upload["body"] == qlog.read_bytes()
+      assert getxattr(str(qlog), UPLOAD_ATTR_NAME) == UPLOAD_ATTR_VALUE
+
+      assert base64.b64decode(upload["headers"]["X-Public-Key"]) == self.public_pem
+      scheme, token = upload["headers"]["Authorization"].split(" ")
+      assert scheme == "JWT"
+      payload = jwt.decode(token, self.public_pem, algorithms=["RS256"])
+      assert payload["identity"] == DONGLE_ID
+      assert payload["handle"] == "vanlife#1234"
+
+    # comma's upload marker is never touched
+    for qlog in qlogs:
+      assert getxattr(str(qlog), COMMA_ATTR_NAME) is None
+    assert getxattr(str(comma_marked), COMMA_ATTR_NAME) == UPLOAD_ATTR_VALUE
+
+  def test_no_upload_when_already_uploaded(self):
+    qlog = self.make_segment(0)
+    setxattr(str(qlog), UPLOAD_ATTR_NAME, UPLOAD_ATTR_VALUE)
+    assert self.uploader().step(0, False) is None
+    assert len(self.server.uploads) == 0
+
+  def test_no_upload_with_lock_file(self):
+    self.make_segment(0, lock=True)
+    assert list(self.uploader().list_upload_files()) == []
+    assert self.uploader().step(0, False) is None
+    assert len(self.server.uploads) == 0
+
+  def test_no_upload_before_opt_in(self):
+    old = self.make_segment(0, age=60 * 60)
+    new = self.make_segment(1)
+    up = self.uploader()
+    assert [fn for _, fn in up.list_upload_files()] == [str(new)]
+    assert up.step(0, False) is True
+    assert up.step(0, False) is None
+    assert getxattr(str(old), UPLOAD_ATTR_NAME) is None
+
+  def test_no_upload_without_since(self):
+    self.params.remove("CommunityUploadSince")
+    self.make_segment(0)
+    assert self.uploader().step(0, False) is None
+
+  def test_handle_change(self):
+    self.make_segment(0)
+    self.make_segment(1)
+    up = self.uploader()
+    assert up.step(0, False)
+    self.params.put("CommunityHandle", "newname", block=True)
+    assert up.step(0, False)
+
+    handles = [jwt.decode(u["headers"]["Authorization"].split(" ")[1], self.public_pem, algorithms=["RS256"])["handle"]
+               for u in self.server.uploads]
+    assert handles == ["vanlife#1234", "newname"]
+
+  def test_failed_upload_not_marked(self):
+    for status_code in (401, 500):
+      self.server.status_code = status_code
+      qlog = self.make_segment(0)
+      assert self.uploader().step(0, False) is False
+      assert getxattr(str(qlog), UPLOAD_ATTR_NAME) is None
+
+  def test_rejected_upload_marked(self):
+    self.server.status_code = 400
+    qlog = self.make_segment(0)
+    assert self.uploader().step(0, False) is True
+    assert getxattr(str(qlog), UPLOAD_ATTR_NAME) == UPLOAD_ATTR_VALUE
