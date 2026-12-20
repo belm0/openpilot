@@ -29,6 +29,7 @@ OTHER_SEG_FORMAT = "0000001f--3c78bf6916--{}"
 
 
 PROMASTER_VIN = "3C6MRVJG7RE123456"
+OTHER_PROMASTER_VIN = "3C6LRVDG0PE654321"
 PROMASTER_VIN_BLANKED = "3C6MRVJG*RE******"
 OTHER_VIN = "3VWZZZAUZHM000000"
 SECRET_PARAM = b"ssh-rsa SECRETKEY"
@@ -275,6 +276,29 @@ class TestCommunityUploader(OpenpilotTestCase):
     handles = [jwt.decode(u["headers"]["Authorization"].split(" ")[1], self.public_pem, algorithms=["RS256"])["handle"]
                for u in self.server.uploads]
     assert handles == ["vanlife#1234", "newname"]
+
+  def test_token_reused(self):
+    for i in range(2):
+      self.make_segment(i)
+    for i in range(2):
+      self.make_segment(i, vin=OTHER_PROMASTER_VIN, seg_format=OTHER_SEG_FORMAT)
+    up = self.uploader()
+    with mock.patch.object(up.api, "get_token", wraps=up.api.get_token) as get_token, \
+         mock.patch.object(community_uploader.time, "monotonic", return_value=1000.0) as monotonic:
+      assert up.step(0, False) and up.step(0, False)
+      assert get_token.call_count == 1
+      # a new vehicle gets its own token
+      assert up.step(0, False)
+      assert get_token.call_count == 2
+      # signed again once the token is old
+      monotonic.return_value = 1000.0 + community_uploader.TOKEN_REUSE_S + 1
+      assert up.step(0, False)
+      assert get_token.call_count == 3
+
+    tokens = [u["headers"]["Authorization"] for u in self.server.uploads]
+    assert tokens[0] == tokens[1] != tokens[2]
+    for token in tokens:
+      jwt.decode(token.split(" ")[1], self.public_pem, algorithms=["RS256"])
 
   def test_failed_upload_not_marked(self):
     for status_code in (401, 500):

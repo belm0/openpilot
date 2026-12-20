@@ -28,6 +28,7 @@ COMMUNITY_HOST = os.getenv("COMMUNITY_HOST", "https://promaster.neggie.net").rst
 UPLOAD_ATTR_NAME = 'user.community_upload'
 UPLOAD_ATTR_VALUE = b'1'
 QLOG_NAME = "qlog.zst"
+TOKEN_REUSE_S = 30 * 60  # Api.get_token tokens expire after an hour
 MAX_QLOG_SIZE = 25*1e6  # same limit as the stock uploader and the server, applied to the sanitized qlog
 SEGMENT_RE = re.compile(r'^[0-9a-f]{8}--[0-9a-f]{10}--\d+$')
 
@@ -62,6 +63,9 @@ class CommunityUploader:
     self.params = Params()
     # finished segments don't change, so their VIN is read once
     self.segment_vins: dict[str, str | None] = {}
+    # signing a token and opening a TLS connection each cost about as much as an upload, so reuse both
+    self.session = requests.Session()
+    self.tokens: dict[tuple[str, str], tuple[str, float]] = {}
 
     _, self.private_key, public_key = get_key_pair()
     self.public_key_b64 = base64.b64encode(public_key.encode()).decode() if public_key else None
@@ -119,16 +123,21 @@ class CommunityUploader:
       raise RuntimeError("device key is not configured")
 
     # the full VIN and private key stay on the device, only the derived ID is sent
-    claims = {
-      "handle": self.params.get("CommunityHandle") or "",
-      "vehicle": vehicle_id(self.private_key, vin),
-    }
+    handle = self.params.get("CommunityHandle") or ""
     headers = {
-      "Authorization": "JWT " + self.api.get_token(payload_extra=claims),
+      "Authorization": "JWT " + self.token(handle, vehicle_id(self.private_key, vin)),
       "X-Public-Key": self.public_key_b64,
       "Content-Type": "application/octet-stream",
     }
-    return requests.put(f"{self.host}/v1/upload/{key}", data=body, headers=headers, timeout=30)
+    return self.session.put(f"{self.host}/v1/upload/{key}", data=body, headers=headers, timeout=30)
+
+  def token(self, handle: str, vehicle: str) -> str:
+    # tokens last an hour; a new one is signed well before that, or when the handle or vehicle changes
+    now = time.monotonic()
+    cached = self.tokens.get((handle, vehicle))
+    if cached is None or now - cached[1] > TOKEN_REUSE_S:
+      self.tokens = {(handle, vehicle): (self.api.get_token(payload_extra={"handle": handle, "vehicle": vehicle}), now)}
+    return self.tokens[(handle, vehicle)][0]
 
   def upload(self, key: str, fn: str, vin: str, network_type: int, metered: bool) -> bool:
     try:
