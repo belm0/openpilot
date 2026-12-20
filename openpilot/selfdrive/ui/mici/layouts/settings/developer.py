@@ -89,7 +89,7 @@ class DeveloperLayoutMici(NavScroller):
     self._community_upload_toggle = BigToggle("ProMaster community upload", initial_state=ui_state.params.get_bool("CommunityUpload"),
                                               toggle_callback=self._on_community_upload,
                                               description="Upload qlogs (no video, GPS or full VIN) to the ProMaster community server. Only ProMaster " +
-                                                          "drives are uploaded, on Wi-Fi or cellular.")
+                                                          "drives are uploaded, on Wi-Fi or cellular. Stats at https://promaster.neggie.net")
     self._community_upload_toggle.set_enabled(lambda: bool(self._community_handle))
 
     # adb, ssh, ssh keys, debug mode, joystick debug mode, longitudinal maneuver mode, ip address

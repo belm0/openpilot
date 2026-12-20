@@ -31,7 +31,7 @@ DESCRIPTIONS = {
     "Upload driving logs (qlogs only, no video) to the ProMaster community server for tuning and event review. " +
     "GPS and the full VIN never leave the device. " +
     "Only ProMaster drives are uploaded. Uses cellular data if Wi-Fi is not available. " +
-    "Set a community handle first."
+    "Set a community handle first. Stats at https://promaster.neggie.net"
   ),
 }
 
