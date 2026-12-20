@@ -87,9 +87,9 @@ class DeveloperLayoutMici(NavScroller):
     self._community_handle_btn = BigButton("community handle", self._community_handle or "not set",
                                            description="How the ProMaster community can identify you, e.g. your Discord handle")
     self._community_handle_btn.set_click_callback(community_handle_click)
-    self._community_upload_toggle = BigToggle("community upload", initial_state=ui_state.params.get_bool("CommunityUpload"),
+    self._community_upload_toggle = BigToggle("ProMaster community upload", initial_state=ui_state.params.get_bool("CommunityUpload"),
                                               toggle_callback=self._on_community_upload,
-                                              description="Upload qlogs (including GPS) to the ProMaster community server. Only ProMaster " +
+                                              description="Upload qlogs (no video, GPS or VIN serial) to the ProMaster community server. Only ProMaster " +
                                                           "drives recorded after turning this on are uploaded, on Wi-Fi or cellular.")
     self._community_upload_toggle.set_enabled(lambda: bool(self._community_handle))
 

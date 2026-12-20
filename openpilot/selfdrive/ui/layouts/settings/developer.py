@@ -30,7 +30,8 @@ DESCRIPTIONS = {
   ),
   'community_handle': tr_noop("How the ProMaster community can identify you, e.g. your Discord handle"),
   'community_upload': tr_noop(
-    "Upload driving logs (qlogs, including GPS) to the ProMaster community server for tuning and event review. " +
+    "Upload driving logs (qlogs only, no video) to the ProMaster community server for tuning and event review. " +
+    "GPS and the VIN serial number never leave the device. " +
     "Only ProMaster drives recorded after this is turned on are uploaded. Uses cellular data if Wi-Fi is not available. " +
     "Set a community handle first."
   ),
@@ -111,7 +112,7 @@ class DeveloperLayout(Widget):
     self._community_handle.action_item.set_value(lambda: self._community_handle_value or tr("not set"))
 
     self._community_upload_toggle = toggle_item(
-      lambda: tr("Community Upload"),
+      lambda: tr("ProMaster Community Upload"),
       description=lambda: tr(DESCRIPTIONS["community_upload"]),
       initial_state=self._params.get_bool("CommunityUpload"),
       callback=self._on_community_upload,

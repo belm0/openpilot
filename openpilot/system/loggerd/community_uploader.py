@@ -18,6 +18,7 @@ from openpilot.common.api import Api, get_key_pair
 from openpilot.common.params import Params
 from openpilot.common.hardware.hw import Paths
 from openpilot.common.swaglog import cloudlog
+from openpilot.system.loggerd.community_sanitize import sanitize_qlog, vehicle_id
 from openpilot.system.loggerd.uploader import listdir_by_creation
 from openpilot.system.loggerd.xattr_cache import getxattr, setxattr
 
@@ -28,7 +29,7 @@ COMMUNITY_HOST = os.getenv("COMMUNITY_HOST", "https://promaster.neggie.net").rst
 UPLOAD_ATTR_NAME = 'user.community_upload'
 UPLOAD_ATTR_VALUE = b'1'
 QLOG_NAME = "qlog.zst"
-MAX_QLOG_SIZE = 25*1e6  # same limit as the stock uploader and the server
+MAX_QLOG_SIZE = 25*1e6  # same limit as the stock uploader and the server, applied to the sanitized qlog
 SEGMENT_RE = re.compile(r'^[0-9a-f]{8}--[0-9a-f]{10}--\d+$')
 
 allow_sleep = bool(int(os.getenv("UPLOADER_SLEEP", "1")))
@@ -67,7 +68,7 @@ class CommunityUploader:
     # finished segments don't change, so their VIN is read once
     self.segment_vins: dict[str, str | None] = {}
 
-    _, _, public_key = get_key_pair()
+    _, self.private_key, public_key = get_key_pair()
     self.public_key_b64 = base64.b64encode(public_key.encode()).decode() if public_key else None
 
   def segment_vin(self, logdir: str) -> str | None:
@@ -87,7 +88,8 @@ class CommunityUploader:
             break
     return vin
 
-  def list_upload_files(self) -> Iterator[tuple[str, str]]:
+  def list_upload_files(self) -> Iterator[tuple[str, str, str]]:
+    """(key, path, route VIN) of each qlog to upload."""
     since = self.params.get("CommunityUploadSince")
     if since is None:
       return
@@ -129,36 +131,48 @@ class CommunityUploader:
       if vin is None or not is_promaster_vin(vin):
         continue
 
-      yield key, fn
+      yield key, fn, vin
 
-  def do_upload(self, key: str, fn: str) -> requests.Response:
-    if self.public_key_b64 is None:
-      raise RuntimeError("public key is not configured")
+  def do_upload(self, key: str, body: bytes, vin: str) -> requests.Response:
+    if self.public_key_b64 is None or self.private_key is None:
+      raise RuntimeError("device key is not configured")
 
-    handle = self.params.get("CommunityHandle") or ""
+    # the full VIN and private key stay on the device, only the derived ID is sent
+    claims = {
+      "handle": self.params.get("CommunityHandle") or "",
+      "vehicle": vehicle_id(self.private_key, vin),
+    }
     headers = {
-      "Authorization": "JWT " + self.api.get_token(payload_extra={"handle": handle}),
+      "Authorization": "JWT " + self.api.get_token(payload_extra=claims),
       "X-Public-Key": self.public_key_b64,
       "Content-Type": "application/octet-stream",
     }
-    with open(fn, "rb") as f:
-      return requests.put(f"{self.host}/v1/upload/{key}", data=f, headers=headers, timeout=30)
+    return requests.put(f"{self.host}/v1/upload/{key}", data=body, headers=headers, timeout=30)
 
-  def upload(self, key: str, fn: str, network_type: int, metered: bool) -> bool:
+  def upload(self, key: str, fn: str, vin: str, network_type: int, metered: bool) -> bool:
     try:
-      sz = os.path.getsize(fn)
+      with open(fn, "rb") as f:
+        raw = f.read()
     except OSError:
-      cloudlog.exception("community_upload: getsize failed")
+      cloudlog.exception("community_upload: read failed")
       return False
 
-    if sz == 0 or sz > MAX_QLOG_SIZE:
-      cloudlog.event("community_upload_skipped", key=key, fn=fn, sz=sz)
+    # only the sanitized qlog is ever sent
+    try:
+      body = sanitize_qlog(raw)
+    except Exception:
+      cloudlog.exception("community_upload: sanitize failed")
+      body = None
+    sz = len(body) if body is not None else 0
+
+    if body is None or sz > MAX_QLOG_SIZE:
+      cloudlog.event("community_upload_skipped", key=key, fn=fn, sz=sz, raw_sz=len(raw))
       success = True
     else:
       stat = None
       last_exc = None
       try:
-        stat = self.do_upload(key, fn)
+        stat = self.do_upload(key, body, vin)
       except Exception as e:
         last_exc = (e, traceback.format_exc())
 
