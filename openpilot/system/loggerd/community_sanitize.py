@@ -14,6 +14,15 @@ DROPPED_SERVICES = ("gpsLocation", "gpsLocationExternal", "thumbnail", "navInstr
 
 VEHICLE_ID_SALT = b"promaster-community-vin\0"
 
+# CAN frames that carry the VIN, removed from can/sendcan; all other frames are kept
+VIN_BROADCAST_ADDR = 0x416  # ProMaster VIN broadcast, 7 characters per frame
+UDS_RESPONSE_29BIT = range(0x18DAF100, 0x18DAF200)  # diagnostic responses to the tester, e.g. 22 F190
+OBD_RESPONSE_11BIT = range(0x7E8, 0x7F0)
+
+
+def carries_vin(address: int) -> bool:
+  return address == VIN_BROADCAST_ADDR or address in UDS_RESPONSE_29BIT or address in OBD_RESPONSE_11BIT
+
 
 def blank_vin(vin: str) -> str:
   """Keep VIN positions 1-8, 10 and 11; hide the check digit (9) and serial (12-17). Unknown VINs are kept."""
@@ -47,6 +56,15 @@ def sanitize_qlog(raw: bytes) -> bytes | None:
       except capnp.KjException:
         continue  # unknown type, can't tell what it holds
       if which in DROPPED_SERVICES:
+        continue
+
+      if which in ("can", "sendcan"):
+        frames = [f for f in getattr(evt, which) if not carries_vin(f.address)]
+        # a fresh message, so no bytes of the removed frames are left behind
+        msg = log.Event.new_message(logMonoTime=evt.logMonoTime, valid=evt.valid)
+        for dst, f in zip(msg.init(which, len(frames)), frames, strict=True):
+          dst.address, dst.dat, dst.src = f.address, f.dat, f.src
+        out.append(msg.to_bytes())
         continue
 
       msg = evt.as_builder()

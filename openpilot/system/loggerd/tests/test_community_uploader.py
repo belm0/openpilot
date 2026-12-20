@@ -322,6 +322,29 @@ class TestCommunityUploader(OpenpilotTestCase):
     assert blank_vin("0" * 17) == "0" * 17
     assert blank_vin("") == ""
 
+  def test_vin_can_frames_removed(self):
+    vin = PROMASTER_VIN.encode()
+    can = messaging.new_message('can', 5)
+    frames = [(0x416, 0, b"\x00" + vin[0:7]), (0x416, 2, b"\x02" + vin[14:17]),  # broadcast, incl. the short last frame
+              (0x18DAF130, 0, b"\x21" + vin[10:17]),  # UDS 22 F190 response piece
+              (0x7E8, 1, b"\x21" + vin[3:10]),  # OBD 09 02 response piece
+              (0x2E2, 0, b"\x01\x02\x03\x04")]  # anything else stays
+    for dst, (addr, src, dat) in zip(can.can, frames, strict=True):
+      dst.address, dst.src, dst.dat = addr, src, dat
+    sendcan = messaging.new_message('sendcan', 1)
+    sendcan.sendcan[0].address, sendcan.sendcan[0].dat = 0x18DA30F1, b"\x03\x22\xf1\x90"  # the request has no VIN
+    body = sanitize_qlog(zstd.compress(b"".join(make_events(PROMASTER_VIN) + [can.to_bytes(), sendcan.to_bytes()])))
+    assert body is not None
+    events = read_events(body)
+
+    [kept] = [e.can for e in events if e.which() == "can"]
+    assert [(f.address, f.src, f.dat) for f in kept] == [(0x2E2, 0, b"\x01\x02\x03\x04")]
+    [sent] = [e.sendcan for e in events if e.which() == "sendcan"]
+    assert [f.address for f in sent] == [0x18DA30F1]
+    dat = zstd.ZstdDecompressor().stream_reader(body).read()
+    for piece in (vin[11:], vin[14:17], vin[10:17], vin[3:10]):
+      assert piece not in dat
+
   def test_sanitize_unknown_vin_unchanged(self):
     body = sanitize_qlog(make_qlog("0" * 17))
     assert body is not None
