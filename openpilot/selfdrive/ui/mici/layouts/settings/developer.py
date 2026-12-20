@@ -1,4 +1,3 @@
-import datetime
 from collections.abc import Callable
 from openpilot.common.time_helpers import system_time_valid
 from openpilot.system.ui.widgets.scroller import NavScroller
@@ -89,8 +88,8 @@ class DeveloperLayoutMici(NavScroller):
     self._community_handle_btn.set_click_callback(community_handle_click)
     self._community_upload_toggle = BigToggle("ProMaster community upload", initial_state=ui_state.params.get_bool("CommunityUpload"),
                                               toggle_callback=self._on_community_upload,
-                                              description="Upload qlogs (no video, GPS or VIN serial) to the ProMaster community server. Only ProMaster " +
-                                                          "drives recorded after turning this on are uploaded, on Wi-Fi or cellular.")
+                                              description="Upload qlogs (no video, GPS or full VIN) to the ProMaster community server. Only ProMaster " +
+                                                          "drives are uploaded, on Wi-Fi or cellular.")
     self._community_upload_toggle.set_enabled(lambda: bool(self._community_handle))
 
     # adb, ssh, ssh keys, debug mode, joystick debug mode, longitudinal maneuver mode, ip address
@@ -199,9 +198,6 @@ class DeveloperLayoutMici(NavScroller):
       item.set_checked(ui_state.params.get_bool(key))
 
   def _on_community_upload(self, state: bool):
-    if state:
-      # only drives recorded from now on are uploaded
-      ui_state.params.put("CommunityUploadSince", datetime.datetime.now(datetime.UTC).replace(tzinfo=None), block=True)
     ui_state.params.put_bool("CommunityUpload", state, block=True)
 
   def _on_joystick_debug_mode(self, state: bool):

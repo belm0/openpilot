@@ -1,5 +1,3 @@
-import datetime
-
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.widgets.ssh_key import ssh_key_item
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -31,8 +29,8 @@ DESCRIPTIONS = {
   'community_handle': tr_noop("How the ProMaster community can identify you, e.g. your Discord handle"),
   'community_upload': tr_noop(
     "Upload driving logs (qlogs only, no video) to the ProMaster community server for tuning and event review. " +
-    "GPS and the VIN serial number never leave the device. " +
-    "Only ProMaster drives recorded after this is turned on are uploaded. Uses cellular data if Wi-Fi is not available. " +
+    "GPS and the full VIN never leave the device. " +
+    "Only ProMaster drives are uploaded. Uses cellular data if Wi-Fi is not available. " +
     "Set a community handle first."
   ),
 }
@@ -205,9 +203,6 @@ class DeveloperLayout(Widget):
     self._community_handle_value = handle
 
   def _on_community_upload(self, state: bool):
-    if state:
-      # only drives recorded from now on are uploaded
-      self._params.put("CommunityUploadSince", datetime.datetime.now(datetime.UTC).replace(tzinfo=None), block=True)
     self._params.put_bool("CommunityUpload", state, block=True)
 
   def _on_enable_ui_debug(self, state: bool):

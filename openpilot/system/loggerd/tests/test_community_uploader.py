@@ -1,5 +1,4 @@
 import base64
-import datetime
 import hashlib
 import hmac
 import os
@@ -20,7 +19,7 @@ from openpilot.common.hardware.hw import Paths
 from openpilot.common.test import OpenpilotTestCase
 import openpilot.system.loggerd.community_uploader as community_uploader
 from openpilot.system.loggerd.community_sanitize import DROPPED_SERVICES, blank_vin, sanitize_qlog
-from openpilot.system.loggerd.community_uploader import CommunityUploader, UPLOAD_ATTR_NAME, UPLOAD_ATTR_VALUE, utc_now
+from openpilot.system.loggerd.community_uploader import CommunityUploader, UPLOAD_ATTR_NAME, UPLOAD_ATTR_VALUE
 from openpilot.system.loggerd.uploader import UPLOAD_ATTR_NAME as COMMA_ATTR_NAME
 from openpilot.system.loggerd.xattr_cache import getxattr, setxattr
 
@@ -130,7 +129,6 @@ class TestCommunityUploader(OpenpilotTestCase):
     self.params.put("DongleId", DONGLE_ID, block=True)
     self.params.put("IsOffroad", True, block=True)
     self.params.put("CommunityHandle", "vanlife#1234", block=True)
-    self.params.put("CommunityUploadSince", utc_now() - datetime.timedelta(minutes=10), block=True)
 
     self.server = FakeServer()
     self.addCleanup(self.server.stop)
@@ -223,19 +221,11 @@ class TestCommunityUploader(OpenpilotTestCase):
     assert self.uploader().step(0, False) is None
     assert len(self.server.uploads) == 0
 
-  def test_no_upload_before_opt_in(self):
-    old = self.make_segment(0, age=60 * 60)
+  def test_drives_already_on_device_uploaded(self):
+    old = self.make_segment(0, age=7 * 24 * 60 * 60)
     new = self.make_segment(1)
     up = self.uploader()
-    assert [fn for _, fn, _ in up.list_upload_files()] == [str(new)]
-    assert up.step(0, False) is True
-    assert up.step(0, False) is None
-    assert getxattr(str(old), UPLOAD_ATTR_NAME) is None
-
-  def test_no_upload_without_since(self):
-    self.params.remove("CommunityUploadSince")
-    self.make_segment(0)
-    assert self.uploader().step(0, False) is None
+    assert [fn for _, fn, _ in up.list_upload_files()] == [str(old), str(new)]
 
   def test_is_promaster_vin(self):
     assert community_uploader.is_promaster_vin(PROMASTER_VIN)

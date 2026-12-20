@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import base64
-import datetime
 import os
 import random
 import re
@@ -34,10 +33,6 @@ SEGMENT_RE = re.compile(r'^[0-9a-f]{8}--[0-9a-f]{10}--\d+$')
 
 allow_sleep = bool(int(os.getenv("UPLOADER_SLEEP", "1")))
 force_wifi = os.getenv("FORCEWIFI") is not None
-
-
-def utc_now() -> datetime.datetime:
-  return datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
 
 
 def is_promaster_vin(vin: str) -> bool:
@@ -90,33 +85,19 @@ class CommunityUploader:
 
   def list_upload_files(self) -> Iterator[tuple[str, str, str]]:
     """(key, path, route VIN) of each qlog to upload."""
-    since = self.params.get("CommunityUploadSince")
-    if since is None:
-      return
-
-    # finished segments, with the time each closed
-    finished: dict[str, datetime.datetime] = {}
+    finished: list[str] = []
     for logdir in listdir_by_creation(self.root):
       if not SEGMENT_RE.match(logdir):
         continue
-
-      path = os.path.join(self.root, logdir)
       try:
-        names = os.listdir(path)
-        # the folder's mtime is when the segment closed (lock removed)
-        mtime = datetime.datetime.fromtimestamp(os.path.getmtime(path), datetime.UTC).replace(tzinfo=None)
+        names = os.listdir(os.path.join(self.root, logdir))
       except OSError:
         continue
-
       if any(name.endswith(".lock") for name in names) or QLOG_NAME not in names:
         continue
-      finished[logdir] = mtime
+      finished.append(logdir)
 
-    finished_dirs = list(finished)
-    for logdir, closed in finished.items():
-      if closed < since:
-        continue
-
+    for logdir in finished:
       key = os.path.join(logdir, QLOG_NAME)
       fn = os.path.join(self.root, logdir, QLOG_NAME)
       try:
@@ -127,7 +108,7 @@ class CommunityUploader:
         continue
 
       # only ProMaster routes, by VIN so unrecognized vans (MOCK) count too; undetected ones are checked again later
-      vin = self.route_vin(logdir, finished_dirs)
+      vin = self.route_vin(logdir, finished)
       if vin is None or not is_promaster_vin(vin):
         continue
 
@@ -212,10 +193,6 @@ def main(exit_event: threading.Event | None = None) -> None:
   if dongle_id is None:
     cloudlog.info("community_uploader missing dongle_id")
     raise Exception("community_uploader can't start without dongle id")
-
-  # opted in without the UI, start from now
-  if params.get("CommunityUploadSince") is None:
-    params.put("CommunityUploadSince", utc_now(), block=True)
 
   sm = messaging.SubMaster(['deviceState'])
   uploader = CommunityUploader(dongle_id, Paths.log_root())
