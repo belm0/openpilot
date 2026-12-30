@@ -2,11 +2,15 @@ from collections.abc import Callable
 from openpilot.common.time_helpers import system_time_valid
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigToggle, BigParamControl, BigCircleParamControl, GreyBigButton
-from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigInputDialog, BigConfirmationCircleButton
+from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigInputDialog, BigConfirmationCircleButton, SettingDescriptionDialog
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.widgets.ssh_key import SshKeyFetcher
+
+# one card per line
+COMMUNITY_UPLOAD_DESCRIPTION = ("Share driving logs to help improve the ProMaster port. No video, GPS or full VIN is sent.\n" +
+                                "Only ProMaster drives are uploaded. See stats at https://promaster.neggie.net")
 
 
 class AlphaLongConfirmPage(NavScroller):
@@ -65,11 +69,14 @@ class DeveloperLayoutMici(NavScroller):
                                    description="Grant SSH access to all public keys in your GitHub settings. Only enter your own username.")
     self._ssh_keys_btn.set_click_callback(ssh_keys_callback)
 
-    # ProMaster community qlog upload, needs a handle first
-    def community_handle_callback(handle: str):
+    # ProMaster community qlog upload, asks for a handle if not set
+    def community_handle_callback(handle: str, enable_upload: bool = False):
       handle = handle.strip()
       if handle:
         ui_state.params.put("CommunityHandle", handle, block=True)
+        if enable_upload:
+          ui_state.params.put_bool("CommunityUpload", True, block=True)
+          self._community_upload_toggle.set_checked(True)
       else:
         # no handle, no uploads
         ui_state.params.remove("CommunityHandle")
@@ -78,19 +85,19 @@ class DeveloperLayoutMici(NavScroller):
       self._community_handle = handle
       self._community_handle_btn.set_value(handle or "not set")
 
-    def community_handle_click():
+    def edit_community_handle(enable_upload: bool = False):
       gui_app.push_widget(BigInputDialog("Discord handle, etc.", self._community_handle, minimum_length=0,
-                                         confirm_callback=community_handle_callback))
+                                         confirm_callback=lambda handle: community_handle_callback(handle, enable_upload)))
 
+    self._edit_community_handle = edit_community_handle
     self._community_handle = ui_state.params.get("CommunityHandle") or ""
     self._community_handle_btn = BigButton("community handle", self._community_handle or "not set",
                                            description="How the ProMaster community can identify you, e.g. your Discord handle")
-    self._community_handle_btn.set_click_callback(community_handle_click)
+    self._community_handle_btn.set_click_callback(edit_community_handle)
     self._community_upload_toggle = BigToggle("ProMaster community upload", initial_state=ui_state.params.get_bool("CommunityUpload"),
-                                              toggle_callback=self._on_community_upload,
-                                              description="Upload qlogs (no video, GPS or full VIN) to the ProMaster community server. Only ProMaster " +
-                                                          "drives are uploaded, on Wi-Fi or cellular. Stats at https://promaster.neggie.net")
-    self._community_upload_toggle.set_enabled(lambda: bool(self._community_handle))
+                                              toggle_callback=self._on_community_upload)
+    self._community_upload_toggle.set_long_press_callback(lambda: gui_app.push_widget(
+      SettingDescriptionDialog("ProMaster community upload", COMMUNITY_UPLOAD_DESCRIPTION, font_size=30)))
 
     # adb, ssh, ssh keys, debug mode, joystick debug mode, longitudinal maneuver mode, ip address
     # ******** Main Scroller ********
@@ -198,6 +205,11 @@ class DeveloperLayoutMici(NavScroller):
       item.set_checked(ui_state.params.get_bool(key))
 
   def _on_community_upload(self, state: bool):
+    if state and not self._community_handle:
+      # uploads are enabled once the handle is entered
+      self._community_upload_toggle.set_checked(False)
+      self._edit_community_handle(enable_upload=True)
+      return
     ui_state.params.put_bool("CommunityUpload", state, block=True)
 
   def _on_joystick_debug_mode(self, state: bool):

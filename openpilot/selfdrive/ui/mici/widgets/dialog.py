@@ -40,14 +40,19 @@ class BigDialog(BigDialogBase):
 
 
 class SettingDescriptionDialog(NavScroller):
-  def __init__(self, title: str, description: str, icon: Union[rl.Texture, None] = None):
+  def __init__(self, title: str, description: str, icon: Union[rl.Texture, None] = None, font_size: int = 36):
     super().__init__()
     cards = [GreyBigButton(title, "scroll for details", icon or gui_app.texture("icons_mici/setup/green_info.png", 64, 64))]
     # Explicit lines are authored cards; otherwise prefer sentence boundaries.
     paragraphs = description.splitlines() if "\n" in description else re.split(r"(?<=[.!?])\s+", description.strip())
     # Measure each card so longer text still fits with the actual font and padding.
-    for sentence in paragraphs:
+    def new_card() -> GreyBigButton:
       card = GreyBigButton("", "")
+      card._sub_label.set_font_size(font_size)
+      return card
+
+    for sentence in paragraphs:
+      card = new_card()
       words: list[str] = []
       for word in sentence.split():
         card.set_value(" ".join([*words, word]))
@@ -55,7 +60,7 @@ class SettingDescriptionDialog(NavScroller):
         if words and height > card.rect.height - 2 * card.LABEL_VERTICAL_PADDING:
           card.set_value(" ".join(words))
           cards.append(card)
-          card = GreyBigButton("", "")
+          card = new_card()
           words = []
         words.append(word)
       if words:
