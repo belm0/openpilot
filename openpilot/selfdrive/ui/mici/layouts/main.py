@@ -7,6 +7,7 @@ from openpilot.selfdrive.ui.mici.layouts.offroad_alerts import MiciOffroadAlerts
 from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.selfdrive.ui.mici.layouts.onboarding import OnboardingWindow
+from openpilot.selfdrive.ui.mici.layouts.promaster_welcome import PromasterWelcomePage
 from openpilot.selfdrive.ui.body.layouts.onroad import BodyLayout
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.scroller import Scroller
@@ -63,6 +64,8 @@ class MiciMainLayout(Scroller):
     if not self._onboarding_window.completed:
       gui_app.push_widget(self._onboarding_window)
 
+    self._promaster_welcome = PromasterWelcomePage()
+
     # initialize correct onroad layout
     self._on_body_changed()
 
@@ -101,6 +104,9 @@ class MiciMainLayout(Scroller):
     # Don't pop if onboarding
     if gui_app.widget_in_stack(self._onboarding_window):
       return
+
+    if not self._promaster_welcome.seen and not ui_state.started and gui_app.get_active_widget() is self:
+      gui_app.push_widget(self._promaster_welcome)
 
     if ui_state.started != self._prev_onroad:
       self._prev_onroad = ui_state.started

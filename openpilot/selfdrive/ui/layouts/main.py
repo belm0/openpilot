@@ -9,6 +9,7 @@ from openpilot.selfdrive.ui.layouts.settings.settings import SettingsLayout, Pan
 from openpilot.selfdrive.ui.onroad.augmented_road_view import AugmentedRoadView
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.selfdrive.ui.layouts.onboarding import OnboardingWindow
+from openpilot.selfdrive.ui.layouts.promaster_welcome import PromasterWelcomePage
 from openpilot.selfdrive.ui.body.layouts.onroad import BodyLayout
 
 
@@ -51,9 +52,15 @@ class MainLayout(Widget):
     if not self._onboarding_window.completed:
       gui_app.push_widget(self._onboarding_window)
 
+    self._promaster_welcome = PromasterWelcomePage()
+
   def _render(self, _):
     self._handle_onroad_transition()
     self._render_main_content()
+
+    # only rendered when nothing is on top, so this waits for onboarding
+    if not self._promaster_welcome.seen and not ui_state.started:
+      gui_app.push_widget(self._promaster_welcome)
 
   def _setup_callbacks(self):
     self._sidebar.set_callbacks(on_settings=self._on_settings_clicked,

@@ -36,6 +36,10 @@ def setup_state():
   params.put("GitCommit", "abc12340ff9131237ba23a1d0fbd8edf9c80e87", block=True)
   params.put("GitCommitDate", "'1732924800 2024-11-30 00:00:00 +0000'", block=True)
 
+  # imports ui_state, so do this after the other params are set
+  from openpilot.selfdrive.ui.promaster_welcome import WELCOME_VERSION
+  params.put("PromasterWelcomeVersion", WELCOME_VERSION, block=True)
+
   # Patch Api.get_token to return a static token so the pairing QR code is deterministic across runs
   Api.get_token = lambda self, payload_extra=None, expiry_hours=0: "test_token"
 
